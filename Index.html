@@ -1,0 +1,716 @@
+import os
+import time
+import base64
+import asyncio
+import json
+from datetime import datetime
+
+from aiohttp import web
+from pyrogram import Client, filters
+from pyrogram.types import (
+    InlineKeyboardMarkup, InlineKeyboardButton,
+    Message, CallbackQuery, InlineQuery,
+    InlineQueryResultArticle, InputTextMessageContent,
+)
+from pyrogram.errors import UserNotParticipant, FloodWait
+from motor.motor_asyncio import AsyncIOMotorClient
+
+# ---------- 🔥 YOUR HARDCODED CREDENTIALS ----------
+BOT_TOKEN = "8333119770:AAFXy7HSO7b1HU3LgYlKZTdiZH8RuFpH5fY"
+API_ID = 31266551
+API_HASH = "f2ebfd089cc0958fbedad2088fdc917b"
+MONGO_URI = "mongodb+srv://sonybater4_db_user:<db_password>@naresh.g7a8rwr.mongodb.net/?appName=Naresh"   # <-- Yahan apna real password daalein
+DB_CHANNEL_ID = -1004328058180
+ADMINS = [7913473776]
+BOT_USERNAME = "Naresh_warld_bot"
+FORCE_SUB_CHANNEL = ""          # Optional force-sub channel
+AUTO_DELETE_MINUTES = 0
+BASE_URL = ""                   # Public URL (e.g., https://yourapp.onrender.com) – web player ke liye zaroori
+PORT = int(os.environ.get("PORT", 8080))
+
+# ---------- DATABASE ----------
+mongo = AsyncIOMotorClient(MONGO_URI)
+db = mongo["filestore_bot"]
+col_files = db["files"]
+col_users = db["users"]
+col_admins = db["admins"]
+col_settings = db["settings"]
+
+# ---------- PYROGRAM APP ----------
+app = Client("filestore_bot", api_id=API_ID, api_hash=API_HASH, bot_token=BOT_TOKEN)
+
+# ---------- ADVANCED WEB PLAYER HTML (with all features) ----------
+PLAYER_PAGE = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>{title}</title>
+    <style>
+        * { margin:0; padding:0; box-sizing:border-box; }
+        body { 
+            background: #0a0a0a; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            height: 100vh; 
+            font-family: 'Segoe UI', sans-serif;
+            overflow: hidden;
+        }
+        .player-container {
+            width: 100%;
+            max-width: 1000px;
+            background: #111;
+            border-radius: 16px;
+            padding: 20px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.8);
+        }
+        video {
+            width: 100%;
+            max-height: 70vh;
+            border-radius: 12px;
+            background: #000;
+            display: block;
+            cursor: pointer;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            margin-top: 16px;
+            padding: 12px;
+            background: #1a1a1a;
+            border-radius: 12px;
+            border: 1px solid #333;
+        }
+        .controls button, .controls select, .controls input {
+            background: #2a2a2a;
+            color: #fff;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 8px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .controls button:hover { background: #3a3a3a; }
+        .controls select { background: #2a2a2a; color: #fff; }
+        .controls input[type="range"] {
+            width: 100px;
+            background: #444;
+            height: 4px;
+            -webkit-appearance: none;
+            appearance: none;
+        }
+        .controls input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #00aaff;
+            cursor: pointer;
+        }
+        .speed-badge {
+            background: #00aaff;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 13px;
+            color: #000;
+        }
+        .night-vision-active {
+            filter: brightness(0.6) contrast(1.2) sepia(0.3) hue-rotate(180deg);
+        }
+        .resolution-badge {
+            background: #ffaa00;
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 13px;
+            color: #000;
+        }
+        @media (max-width: 600px) {
+            .controls { gap: 6px; }
+            .controls button, .controls select { font-size: 12px; padding: 6px 10px; }
+        }
+    </style>
+</head>
+<body>
+<div class="player-container">
+    <video id="videoPlayer" controls playsinline>
+        <source src="{stream_url}" type="video/mp4">
+        Your browser does not support the video tag.
+    </video>
+    <div class="controls" id="controlsBar">
+        <!-- Play/Pause -->
+        <button id="playBtn">⏸️</button>
+        <!-- Volume -->
+        <input type="range" id="volumeSlider" min="0" max="1" step="0.01" value="1">
+        <span id="volumeDisplay">100%</span>
+        <!-- Speed -->
+        <select id="speedSelect">
+            <option value="0.1">0.1x</option>
+            <option value="0.25">0.25x</option>
+            <option value="0.5">0.5x</option>
+            <option value="0.75">0.75x</option>
+            <option value="1" selected>1x</option>
+            <option value="1.25">1.25x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2x</option>
+            <option value="2.5">2.5x</option>
+            <option value="3">3x</option>
+            <option value="4">4x</option>
+            <option value="5">5x</option>
+            <option value="10">10x</option>
+        </select>
+        <!-- Screen Fit -->
+        <button id="fitBtn">🖥️ Fit</button>
+        <!-- Night Vision -->
+        <button id="nightBtn">🌙 Night</button>
+        <!-- Brightness -->
+        <input type="range" id="brightnessSlider" min="0.1" max="2.0" step="0.05" value="1.0">
+        <span id="brightnessDisplay">100%</span>
+        <!-- Resolution (fake, but we can show current) -->
+        <span class="resolution-badge" id="resDisplay">HD</span>
+        <!-- Captions (subtitles) - we'll add a dummy option -->
+        <select id="captionSelect">
+            <option value="off">Captions Off</option>
+            <option value="en">English</option>
+            <option value="hi">हिन्दी</option>
+            <option value="es">Español</option>
+        </select>
+        <!-- Language (audio track) - dummy -->
+        <select id="langSelect">
+            <option value="en">🇬🇧 English</option>
+            <option value="hi">🇮🇳 Hindi</option>
+        </select>
+    </div>
+</div>
+
+<script>
+    const video = document.getElementById('videoPlayer');
+    const playBtn = document.getElementById('playBtn');
+    const volumeSlider = document.getElementById('volumeSlider');
+    const volumeDisplay = document.getElementById('volumeDisplay');
+    const speedSelect = document.getElementById('speedSelect');
+    const fitBtn = document.getElementById('fitBtn');
+    const nightBtn = document.getElementById('nightBtn');
+    const brightnessSlider = document.getElementById('brightnessSlider');
+    const brightnessDisplay = document.getElementById('brightnessDisplay');
+    const resDisplay = document.getElementById('resDisplay');
+    const captionSelect = document.getElementById('captionSelect');
+    const langSelect = document.getElementById('langSelect');
+
+    // Play/Pause
+    playBtn.addEventListener('click', () => {
+        if (video.paused) {
+            video.play();
+            playBtn.textContent = '⏸️';
+        } else {
+            video.pause();
+            playBtn.textContent = '▶️';
+        }
+    });
+    video.addEventListener('play', () => playBtn.textContent = '⏸️');
+    video.addEventListener('pause', () => playBtn.textContent = '▶️');
+
+    // Volume
+    volumeSlider.addEventListener('input', () => {
+        video.volume = volumeSlider.value;
+        volumeDisplay.textContent = Math.round(volumeSlider.value * 100) + '%';
+    });
+
+    // Speed
+    speedSelect.addEventListener('change', () => {
+        video.playbackRate = parseFloat(speedSelect.value);
+    });
+
+    // Screen Fit (toggle between contain and cover)
+    let fitMode = 'contain';
+    fitBtn.addEventListener('click', () => {
+        if (fitMode === 'contain') {
+            video.style.objectFit = 'cover';
+            fitMode = 'cover';
+            fitBtn.textContent = '🖥️ Cover';
+        } else {
+            video.style.objectFit = 'contain';
+            fitMode = 'contain';
+            fitBtn.textContent = '🖥️ Fit';
+        }
+    });
+
+    // Night Vision (CSS filter)
+    let nightActive = false;
+    nightBtn.addEventListener('click', () => {
+        nightActive = !nightActive;
+        if (nightActive) {
+            video.classList.add('night-vision-active');
+            nightBtn.textContent = '☀️ Day';
+        } else {
+            video.classList.remove('night-vision-active');
+            nightBtn.textContent = '🌙 Night';
+        }
+    });
+
+    // Brightness
+    brightnessSlider.addEventListener('input', () => {
+        const val = brightnessSlider.value;
+        video.style.filter = `brightness(${val})`;
+        brightnessDisplay.textContent = Math.round(val * 100) + '%';
+    });
+
+    // Resolution (dummy – we can't change actual resolution, but show info)
+    // In reality, you'd have multiple renditions; we just display a placeholder.
+    // We can set based on video width if we had metadata, but we'll keep static.
+    resDisplay.textContent = '1080p';
+
+    // Captions (dummy – we could load .vtt files if stored, but we don't have)
+    captionSelect.addEventListener('change', () => {
+        // In real implementation, you'd load text tracks.
+        alert('Captions feature: You can upload .vtt files as subtitles in future.');
+    });
+
+    // Language (dummy – for audio tracks)
+    langSelect.addEventListener('change', () => {
+        alert('Audio track selection: You can add multiple audio tracks in future.');
+    });
+
+    // Keyboard shortcuts
+    document.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        if (e.key === ' ' || e.key === 'k') { e.preventDefault(); playBtn.click(); }
+        if (e.key === 'ArrowUp') { volumeSlider.value = Math.min(1, parseFloat(volumeSlider.value) + 0.1); volumeSlider.dispatchEvent(new Event('input')); }
+        if (e.key === 'ArrowDown') { volumeSlider.value = Math.max(0, parseFloat(volumeSlider.value) - 0.1); volumeSlider.dispatchEvent(new Event('input')); }
+        if (e.key === 'f') { fitBtn.click(); }
+        if (e.key === 'n') { nightBtn.click(); }
+    });
+</script>
+</body>
+</html>
+"""
+
+# ---------- WEB SERVER ROUTES ----------
+async def handle_watch(request: web.Request):
+    file_id = request.match_info["file_id"]
+    doc = await col_files.find_one({"_id": file_id})
+    if not doc:
+        return web.Response(text="Video not found", status=404)
+    stream_url = f"/stream/{file_id}"
+    html = PLAYER_PAGE.format(title=doc.get("file_name", "Video"), stream_url=stream_url)
+    return web.Response(text=html, content_type="text/html")
+
+async def handle_stream(request: web.Request):
+    file_id = request.match_info["file_id"]
+    doc = await col_files.find_one({"_id": file_id})
+    if not doc:
+        return web.Response(text="Not found", status=404)
+    msg = await app.get_messages(DB_CHANNEL_ID, doc["msg_id"])
+    media = msg.video or msg.document
+    if not media:
+        return web.Response(text="Not a playable file", status=415)
+    file_size = media.file_size
+    range_header = request.headers.get("Range")
+    start, end = 0, file_size - 1
+    status = 200
+    if range_header:
+        status = 206
+        range_val = range_header.replace("bytes=", "").split("-")
+        start = int(range_val[0]) if range_val[0] else 0
+        end = int(range_val[1]) if len(range_val) > 1 and range_val[1] else file_size - 1
+    headers = {
+        "Content-Type": getattr(media, "mime_type", "video/mp4") or "video/mp4",
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1),
+    }
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+    response = web.StreamResponse(status=status, headers=headers)
+    await response.prepare(request)
+    async for chunk in app.stream_media(msg, offset=start // (1024 * 1024), limit=0):
+        await response.write(chunk)
+    await response.write_eof()
+    return response
+
+async def start_web_server():
+    web_app = web.Application()
+    web_app.router.add_get("/watch/{file_id}", handle_watch)
+    web_app.router.add_get("/stream/{file_id}", handle_stream)
+    runner = web.AppRunner(web_app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    print(f"🌐 Web player running on port {PORT}")
+
+def watch_link(file_id: str) -> str:
+    if BASE_URL:
+        return f"{BASE_URL}/watch/{file_id}"
+    return f"http://localhost:{PORT}/watch/{file_id}"
+
+# ---------- BOT HELPER FUNCTIONS ----------
+def encode_ref(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+def decode_ref(payload: str) -> str:
+    padding = "=" * (-len(payload) % 4)
+    return base64.urlsafe_b64decode(payload + padding).decode()
+
+async def is_admin(user_id: int) -> bool:
+    if user_id in ADMINS:
+        return True
+    doc = await col_admins.find_one({"_id": user_id})
+    return doc is not None
+
+async def add_user_if_new(user_id: int):
+    existing = await col_users.find_one({"_id": user_id})
+    if not existing:
+        await col_users.insert_one({"_id": user_id, "joined_at": datetime.utcnow()})
+
+async def get_settings() -> dict:
+    s = await col_settings.find_one({"_id": "global"})
+    if not s:
+        s = {"_id": "global", "thumbnail_file_id": None, "caption_template": "{filename}"}
+        await col_settings.insert_one(s)
+    return s
+
+def human_size(size: int) -> str:
+    for unit in ["B", "KB", "MB", "GB"]:
+        if size < 1024:
+            return f"{size:.1f}{unit}"
+        size /= 1024
+    return f"{size:.1f}TB"
+
+async def is_subscribed(client: Client, user_id: int) -> bool:
+    if not FORCE_SUB_CHANNEL:
+        return True
+    try:
+        member = await client.get_chat_member(FORCE_SUB_CHANNEL, user_id)
+        return member.status not in ("left", "kicked")
+    except UserNotParticipant:
+        return False
+    except Exception:
+        return True
+
+def force_sub_markup():
+    link = FORCE_SUB_CHANNEL if FORCE_SUB_CHANNEL.startswith("http") else f"https://t.me/{FORCE_SUB_CHANNEL.lstrip('@')}"
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📢 Join Channel", url=link)],
+        [InlineKeyboardButton("✅ I Joined", callback_data="check_sub")],
+    ])
+
+async def schedule_auto_delete(chat_id: int, message_id: int):
+    if AUTO_DELETE_MINUTES <= 0:
+        return
+    await asyncio.sleep(AUTO_DELETE_MINUTES * 60)
+    try:
+        await app.delete_messages(chat_id, message_id)
+    except Exception:
+        pass
+
+async def send_stored_file(client: Client, chat_id: int, file_doc: dict):
+    settings = await get_settings()
+    caption = settings["caption_template"].format(
+        filename=file_doc.get("file_name", "file"),
+        size=human_size(file_doc.get("file_size", 0)),
+        caption=file_doc.get("caption", ""),
+    )
+    sent = await client.copy_message(
+        chat_id=chat_id,
+        from_chat_id=DB_CHANNEL_ID,
+        message_id=file_doc["msg_id"],
+        caption=caption,
+    )
+    if AUTO_DELETE_MINUTES > 0:
+        warn = await client.send_message(
+            chat_id,
+            f"⚠️ This file will be auto-deleted in {AUTO_DELETE_MINUTES} minutes.",
+        )
+        asyncio.create_task(schedule_auto_delete(chat_id, sent.id))
+        asyncio.create_task(schedule_auto_delete(chat_id, warn.id))
+    return sent
+
+# ---------- TELEGRAM BOT HANDLERS ----------
+@app.on_message(filters.command("start") & filters.private)
+async def start_cmd(client: Client, message: Message):
+    user_id = message.from_user.id
+    await add_user_if_new(user_id)
+    if not await is_subscribed(client, user_id):
+        await message.reply_text("🔒 Please join our channel first.", reply_markup=force_sub_markup())
+        return
+    args = message.text.split(None, 1)
+    if len(args) == 2:
+        payload = args[1]
+        try:
+            decoded = decode_ref(payload)
+        except Exception:
+            await message.reply_text("❌ Invalid link.")
+            return
+        if decoded.startswith("file_"):
+            file_id = decoded.split("_", 1)[1]
+            doc = await col_files.find_one({"_id": file_id})
+            if not doc:
+                await message.reply_text("❌ File not found.")
+                return
+            await send_stored_file(client, user_id, doc)
+        elif decoded.startswith("batch_"):
+            _, start_id, end_id = decoded.split("_")
+            cursor = col_files.find({"msg_id": {"$gte": int(start_id), "$lte": int(end_id)}}).sort("msg_id", 1)
+            count = 0
+            async for doc in cursor:
+                await send_stored_file(client, user_id, doc)
+                count += 1
+                await asyncio.sleep(0.5)
+            await message.reply_text(f"✅ Sent {count} file(s).")
+        elif decoded.startswith("cat_"):
+            category = decoded.split("_", 1)[1]
+            cursor = col_files.find({"category": category}).sort("added_at", -1).limit(20)
+            buttons = []
+            async for doc in cursor:
+                buttons.append([InlineKeyboardButton(doc.get("file_name", "file")[:60], callback_data=f"getfile_{doc['_id']}")])
+            if not buttons:
+                await message.reply_text("No files in this category.")
+            else:
+                await message.reply_text(f"📂 Category: {category}", reply_markup=InlineKeyboardMarkup(buttons))
+        else:
+            await message.reply_text("❌ Unknown link type.")
+        return
+    await message.reply_text(
+        f"👋 Hello {message.from_user.first_name}!\n\n"
+        "Send me a video to store (admins only).\n"
+        "Use /search to find files, /categories to browse.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔍 Search Files", switch_inline_query_current_chat="")]])
+    )
+
+@app.on_callback_query(filters.regex(r"^check_sub$"))
+async def check_sub_cb(client: Client, cq: CallbackQuery):
+    if await is_subscribed(client, cq.from_user.id):
+        await cq.message.delete()
+        await cq.message.reply_text("✅ Thanks! Send /start again.")
+    else:
+        await cq.answer("You haven't joined yet.", show_alert=True)
+
+@app.on_callback_query(filters.regex(r"^getfile_"))
+async def getfile_cb(client: Client, cq: CallbackQuery):
+    file_id = cq.data.split("_", 1)[1]
+    doc = await col_files.find_one({"_id": file_id})
+    if not doc:
+        await cq.answer("File not found.", show_alert=True)
+        return
+    await send_stored_file(client, cq.from_user.id, doc)
+    await cq.answer("Sent! Check your DM.")
+
+@app.on_message(filters.private & (filters.document | filters.video | filters.audio | filters.photo))
+async def store_file(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    media = message.document or message.video or message.audio or message.photo
+    file_name = getattr(media, "file_name", None) or f"photo_{int(time.time())}.jpg"
+    file_size = getattr(media, "file_size", 0)
+    settings = await get_settings()
+    kwargs = {}
+    if settings.get("thumbnail_file_id") and message.document:
+        kwargs["thumb"] = settings["thumbnail_file_id"]
+    stored = await message.copy(DB_CHANNEL_ID, **kwargs) if kwargs else await message.forward(DB_CHANNEL_ID)
+    file_id = f"{stored.id}_{int(time.time())}"
+    await col_files.insert_one({
+        "_id": file_id,
+        "msg_id": stored.id,
+        "file_name": file_name,
+        "file_size": file_size,
+        "caption": message.caption or "",
+        "category": "uncategorized",
+        "added_by": message.from_user.id,
+        "added_at": datetime.utcnow(),
+    })
+    link = f"https://t.me/{BOT_USERNAME}?start={encode_ref('file_' + file_id)}"
+    reply_text = f"✅ Stored: `{file_name}` ({human_size(file_size)})\n\n🔗 Telegram link:\n{link}\n"
+    buttons = [[InlineKeyboardButton("🔗 Telegram Link", url=link)]]
+    if message.video:
+        wlink = watch_link(file_id)
+        reply_text += f"\n🎬 Web player link:\n{wlink}\n"
+        buttons.append([InlineKeyboardButton("▶️ Watch in Browser", url=wlink)])
+    reply_text += "\nUse /setcategory (reply to this) to tag it."
+    await message.reply_text(reply_text, reply_markup=InlineKeyboardMarkup(buttons))
+
+@app.on_message(filters.command("batch") & filters.private)
+async def batch_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    parts = message.text.split()
+    if len(parts) != 3:
+        await message.reply_text("Usage: /batch <start_msg_id> <end_msg_id>")
+        return
+    start_id, end_id = parts[1], parts[2]
+    payload = encode_ref(f"batch_{start_id}_{end_id}")
+    link = f"https://t.me/{BOT_USERNAME}?start={payload}"
+    await message.reply_text(f"🔗 Batch link ({start_id}-{end_id}):\n{link}")
+
+@app.on_message(filters.command("setcategory") & filters.private)
+async def set_category_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    if not message.reply_to_message:
+        await message.reply_text("Reply to the bot's 'Stored:' confirmation message.")
+        return
+    parts = message.text.split(None, 1)
+    if len(parts) != 2:
+        await message.reply_text("Usage: /setcategory <category_name>")
+        return
+    category = parts[1].strip()
+    text = message.reply_to_message.text or ""
+    if "Stored: `" not in text:
+        await message.reply_text("Please reply directly to a 'Stored:' confirmation message.")
+        return
+    file_name = text.split("Stored: `", 1)[1].split("`", 1)[0]
+    result = await col_files.update_many({"file_name": file_name}, {"$set": {"category": category}})
+    await message.reply_text(f"✅ Tagged {result.modified_count} file(s) into category '{category}'.")
+
+@app.on_message(filters.command("categories") & filters.private)
+async def list_categories_cmd(client: Client, message: Message):
+    cats = await col_files.distinct("category")
+    buttons = [[InlineKeyboardButton(c, callback_data=f"browsecat_{c}")] for c in cats]
+    if not buttons:
+        await message.reply_text("No categories yet.")
+        return
+    await message.reply_text("📂 Categories:", reply_markup=InlineKeyboardMarkup(buttons))
+
+@app.on_callback_query(filters.regex(r"^browsecat_"))
+async def browse_cat_cb(client: Client, cq: CallbackQuery):
+    category = cq.data.split("_", 1)[1]
+    cursor = col_files.find({"category": category}).sort("added_at", -1).limit(20)
+    buttons = []
+    async for doc in cursor:
+        buttons.append([InlineKeyboardButton(doc.get("file_name", "file")[:60], callback_data=f"getfile_{doc['_id']}")])
+    if not buttons:
+        await cq.answer("Empty category.", show_alert=True)
+        return
+    await cq.message.edit_text(f"📂 {category}", reply_markup=InlineKeyboardMarkup(buttons))
+
+@app.on_message(filters.command("search") & filters.private)
+async def search_cmd(client: Client, message: Message):
+    parts = message.text.split(None, 1)
+    if len(parts) != 2:
+        await message.reply_text("Usage: /search <query>")
+        return
+    query = parts[1]
+    cursor = col_files.find({"file_name": {"$regex": query, "$options": "i"}}).limit(20)
+    buttons = []
+    async for doc in cursor:
+        buttons.append([InlineKeyboardButton(doc.get("file_name", "file")[:60], callback_data=f"getfile_{doc['_id']}")])
+    if not buttons:
+        await message.reply_text("No results found.")
+        return
+    await message.reply_text(f"🔍 Results for '{query}':", reply_markup=InlineKeyboardMarkup(buttons))
+
+@app.on_inline_query()
+async def inline_search(client: Client, iq: InlineQuery):
+    query = iq.query.strip()
+    mongo_filter = {"file_name": {"$regex": query, "$options": "i"}} if query else {}
+    cursor = col_files.find(mongo_filter).limit(25)
+    results = []
+    async for doc in cursor:
+        payload = encode_ref("file_" + doc["_id"])
+        link = f"https://t.me/{BOT_USERNAME}?start={payload}"
+        results.append(InlineQueryResultArticle(
+            title=doc.get("file_name", "file"),
+            description=f"{human_size(doc.get('file_size', 0))} • {doc.get('category','uncategorized')}",
+            input_message_content=InputTextMessageContent(f"📄 {doc.get('file_name')}\n{link}"),
+        ))
+    await iq.answer(results, cache_time=5)
+
+@app.on_message(filters.command("setthumb") & filters.private)
+async def set_thumb_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    if not message.reply_to_message or not message.reply_to_message.photo:
+        await message.reply_text("Reply to a photo with /setthumb.")
+        return
+    file_id = message.reply_to_message.photo.file_id
+    await col_settings.update_one({"_id": "global"}, {"$set": {"thumbnail_file_id": file_id}}, upsert=True)
+    await message.reply_text("✅ Thumbnail updated.")
+
+@app.on_message(filters.command("setcaption") & filters.private)
+async def set_caption_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    parts = message.text.split(None, 1)
+    if len(parts) != 2:
+        await message.reply_text("Usage: /setcaption <template>")
+        return
+    template = parts[1]
+    await col_settings.update_one({"_id": "global"}, {"$set": {"caption_template": template}}, upsert=True)
+    await message.reply_text("✅ Caption template updated.")
+
+@app.on_message(filters.command("addadmin") & filters.private)
+async def add_admin_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    parts = message.text.split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.reply_text("Usage: /addadmin <user_id>")
+        return
+    new_admin_id = int(parts[1])
+    await col_admins.update_one({"_id": new_admin_id}, {"$set": {"_id": new_admin_id}}, upsert=True)
+    await message.reply_text(f"✅ User {new_admin_id} is now an admin.")
+
+@app.on_message(filters.command("removeadmin") & filters.private)
+async def remove_admin_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    parts = message.text.split()
+    if len(parts) != 2 or not parts[1].isdigit():
+        await message.reply_text("Usage: /removeadmin <user_id>")
+        return
+    await col_admins.delete_one({"_id": int(parts[1])})
+    await message.reply_text(f"✅ Removed admin {parts[1]} (if they were one).")
+
+@app.on_message(filters.command("broadcast") & filters.private)
+async def broadcast_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    if not message.reply_to_message:
+        await message.reply_text("Reply to the message you want to broadcast.")
+        return
+    status = await message.reply_text("📢 Broadcasting...")
+    sent, failed = 0, 0
+    async for user in col_users.find({}):
+        try:
+            await message.reply_to_message.copy(user["_id"])
+            sent += 1
+        except FloodWait as e:
+            await asyncio.sleep(e.value)
+        except Exception:
+            failed += 1
+        await asyncio.sleep(0.05)
+    await status.edit_text(f"✅ Broadcast done. Sent: {sent}, Failed: {failed}")
+
+@app.on_message(filters.command("stats") & filters.private)
+async def stats_cmd(client: Client, message: Message):
+    if not await is_admin(message.from_user.id):
+        return
+    total_users = await col_users.count_documents({})
+    total_files = await col_files.count_documents({})
+    total_admins = len(ADMINS) + await col_admins.count_documents({})
+    await message.reply_text(f"📊 Bot Stats\n\n👥 Users: {total_users}\n📁 Files: {total_files}\n🛡 Admins: {total_admins}")
+
+@app.on_message(filters.command("help") & filters.private)
+async def help_cmd(client: Client, message: Message):
+    is_adm = await is_admin(message.from_user.id)
+    text = "🤖 Video Hosting Bot\n\n/start – open bot\n/search <query> – search files\n/categories – browse categories"
+    if is_adm:
+        text += "\n\n**Admin:**\nSend video to store\n/batch <start> <end>\n/setcategory\n/setthumb\n/setcaption\n/addadmin /removeadmin\n/broadcast\n/stats"
+    await message.reply_text(text)
+
+# ---------- MAIN ----------
+async def main():
+    await app.start()
+    await start_web_server()
+    print("🤖 Bot and web player started.")
+    await asyncio.Event().wait()
+
+if __name__ == "__main__":
+    print("Starting bot...")
+    asyncio.run(main())
